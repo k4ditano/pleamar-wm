@@ -1,6 +1,6 @@
 [package]
 name = "pleamar-wm"
-version = "0.6.41"
+version = "0.6.42"
 edition = "2024"
 license = "BSD-3-Clause"
 description = "A window manager written as a pleamar scene: a Wayland compositor that fills a scene's `windows`"
@@ -17,8 +17,8 @@ default-members = ["."]
 
 
 [features]
-# The experimental pleamar's `desk` slots (`windows … desk N`): build with `--features exp`
-# against pleamar 0.8.0-exp.22 or newer beside it (see build.rs). Off, it is pleamar main's.
+# pleamar's `desk` slots (`windows … desk N`): on by themselves with a pleamar that has them beside
+# it (0.8.0 on, see build.rs). `--features exp` asks for them, and stops the build if it has not.
 exp = []
 
 [dependencies]

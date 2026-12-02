@@ -7,7 +7,7 @@
 //! to the right of where the widgets put themselves; a red widget of 200 × 100 at 200, 100 whose
 //! input region is its left half; a virtual pointer; and a lock taken with ext-session-lock.
 //! Without a card to paint with, the session says so and the test passes without trying.
-#![cfg(feature = "exp")]
+#![cfg(any(feature = "exp", pleamar_desk))]
 
 use std::io::Read;
 use std::os::fd::AsFd;

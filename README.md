@@ -353,6 +353,10 @@ the open windows without closing anything.
   (A program that draws its own buttons draws only those the desktop's settings name:
   Chromium and Electron, by GTK's `gtk-decoration-layout`, which under Wayland is GNOME's
   `button-layout`, `appmenu:close` unless set; with it, a lone «×».)
+- **pleamar 0.8.0 without `--features exp`** (0.6.42): the `desk` slots are on by
+  themselves when the pleamar beside it has them (0.8.0, the first stable with them), so
+  a plain `cargo build --release` builds against it; with an older pleamar they are left
+  out, as before.
 - **The agent's seats are pleamar's alone** (0.6.41): with `agent on`, a program that
   is not pleamar is told of your seat only. Zed takes the last seat announced and GTK 3
   the last one for its clipboard, selection and drags: they took the agent's, and got no
@@ -524,7 +528,7 @@ cargo build --release
 ./target/release/pleamar-wm --scene examples/windows.plm   # nested, as a window of your compositor
 ```
 
-For the experimental pleamar (its `exp2` branch, 0.8.0-exp.22 or newer, as `../pleamar`): `cargo build --release --features exp`. It adds the scene's `desk` slots (`windows … desk N`: the programs' widgets on the desktop drawn inside the scene); without the feature, pleamar-wm is pleamar main's. The tests in `tests/keys_each.rs` need pleamar 0.7.31 or newer, and `tests/desk.rs` runs only with the feature.
+With pleamar 0.8.0 or newer as `../pleamar` (or its `exp2` branch from 0.8.0-exp.22), the scene's `desk` slots (`windows … desk N`: the programs' widgets on the desktop drawn inside the scene) are on by themselves since pleamar-wm 0.6.42; `--features exp` asks for them and stops the build if that pleamar has not got them. With an older pleamar they are left out. The tests in `tests/keys_each.rs` need pleamar 0.7.31 or newer, and `tests/desk.rs` runs only with the feature.
 
 ### NixOS
 

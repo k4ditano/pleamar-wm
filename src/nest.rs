@@ -501,7 +501,7 @@ struct Panel {
     sent: Vec<u64>,
     /// The scene's desk slot it is drawn in (`windows … desk N`), and the pieces it was sent there.
     desk: Option<usize>,
-    #[cfg(feature = "exp")]
+    #[cfg(any(feature = "exp", pleamar_desk))]
     desk_sent: Vec<u64>,
 }
 
@@ -739,7 +739,7 @@ struct State {
     /// One per slot of the scene. A window that finds them all taken waits in `waiting`.
     slots: Vec<Option<Window>>,
     /// The scene's desk slots (`windows … desk N`): first and how many.
-    #[cfg(feature = "exp")]
+    #[cfg(any(feature = "exp", pleamar_desk))]
     desk: Option<(usize, usize)>,
     waiting: Vec<(Toplevel, WlSurface)>,
     /// The order the scene lays them out in: the first is the one that leads.
@@ -1179,7 +1179,7 @@ fn run(max: usize, to_render: Sender<ToRender>, rx: Channel<ToNest>, ready: std:
         toplevel_handles: Vec::new(),
         autostart: Vec::new(),
         slots: (0..max).map(|_| None).collect(),
-        #[cfg(feature = "exp")]
+        #[cfg(any(feature = "exp", pleamar_desk))]
         desk: None,
         waiting: Vec::new(),
         order: Vec::new(),
@@ -1456,7 +1456,7 @@ impl State {
         let serial = SERIAL_COUNTER.next_serial();
         let time = self.time();
         match m {
-            #[cfg(feature = "exp")]
+            #[cfg(any(feature = "exp", pleamar_desk))]
             ToNest::Desk { first, count } => {
                 println!("windows · the scene draws the desktop's widgets itself: slots {first} to {}", first + count - 1);
                 self.desk = Some((first, count));
@@ -1987,7 +1987,7 @@ impl State {
             if let Some(Some(w)) = self.slots.get_mut(slot) {
                 w.rules = rules.set.clone();
             }
-            #[cfg(feature = "exp")]
+            #[cfg(any(feature = "exp", pleamar_desk))]
             self.tell(NestEvent::Rules(slot, rules.set.clone()));
         }
         if let Some(Some(w)) = self.slots.get_mut(slot) {
@@ -3090,7 +3090,7 @@ impl State {
         // A widget the scene draws in a desk slot: its frame for the scene first —what is new in
         // it is told once, and taken by whoever reads it first: read after the compositor's
         // pieces, the scene only ever had the widget's first frame—.
-        #[cfg(feature = "exp")]
+        #[cfg(any(feature = "exp", pleamar_desk))]
         let desk_frame = if c.layer == ShellLayer::Bottom {
             self.desk_slot(k).map(|slot| {
                 let sent = std::mem::take(&mut self.panels[k].desk_sent);
@@ -3174,7 +3174,7 @@ impl State {
         // A widget on the desktop when the scene draws them itself (`windows … desk N`): its
         // frames go to the scene, as a window's, in a slot of its desk, and here it stays only as
         // a ghost —not put together, but taking the pointer where the scene yields, as before—.
-        #[cfg(feature = "exp")]
+        #[cfg(any(feature = "exp", pleamar_desk))]
         if let Some((slot, wp)) = desk_frame {
             let monitor = self.panels[k].monitor;
             self.tell(NestEvent::DeskAt { slot, x: x as f32, y: y as f32, screen: monitor, open: visible });
@@ -3200,7 +3200,7 @@ impl State {
     }
 
     /// The scene's desk slot for that panel: the one it has, or the first free one (`windows … desk N`).
-    #[cfg(feature = "exp")]
+    #[cfg(any(feature = "exp", pleamar_desk))]
     fn desk_slot(&mut self, k: usize) -> Option<usize> {
         let (first, count) = self.desk?;
         let slot = self.panels[k].desk.or_else(|| (first..first + count).find(|s| !self.panels.iter().any(|p| p.desk == Some(*s))))?;
@@ -3637,7 +3637,7 @@ impl State {
         // Opened again, the scene starts it from nothing: its look is told again.
         if let Some(w) = self.slots[slot].as_mut() {
             w.translucent = false;
-            #[cfg(feature = "exp")]
+            #[cfg(any(feature = "exp", pleamar_desk))]
             if !w.rules.is_empty() {
                 let rules = w.rules.clone();
                 self.tell(NestEvent::Rules(slot, rules));
@@ -3661,7 +3661,7 @@ impl State {
         if w.translucent != yes {
             w.translucent = yes;
             // (pleamar main has no such value: only the experimental one hears it.)
-            #[cfg(feature = "exp")]
+            #[cfg(any(feature = "exp", pleamar_desk))]
             self.tell(NestEvent::Translucent(slot, yes));
         }
     }
@@ -5425,7 +5425,7 @@ impl SessionLockHandler for State {
         surface.send_configure();
         self.next_number += 1;
         self.outputs[monitor].enter(surface.wl_surface());
-        self.panels.push(Panel { shell: Shell::Lock(surface), id: self.next_number, monitor, namespace: "lock".to_owned(), hidden: false, configured: Some((w, h)), sent: Vec::new(), desk: None, #[cfg(feature = "exp")]
+        self.panels.push(Panel { shell: Shell::Lock(surface), id: self.next_number, monitor, namespace: "lock".to_owned(), hidden: false, configured: Some((w, h)), sent: Vec::new(), desk: None, #[cfg(any(feature = "exp", pleamar_desk))]
             desk_sent: Vec::new() });
     }
 }
@@ -5641,7 +5641,7 @@ impl WlrLayerShellHandler for State {
         if hidden {
             println!("windows · '{namespace}' stays hidden: a creation of Build took its place (creations.hide)");
         }
-        self.panels.push(Panel { shell: Shell::Layer(surface), id: self.next_number, monitor, namespace, hidden, configured: None, sent: Vec::new(), desk: None, #[cfg(feature = "exp")]
+        self.panels.push(Panel { shell: Shell::Layer(surface), id: self.next_number, monitor, namespace, hidden, configured: None, sent: Vec::new(), desk: None, #[cfg(any(feature = "exp", pleamar_desk))]
             desk_sent: Vec::new() });
     }
 
@@ -5649,7 +5649,7 @@ impl WlrLayerShellHandler for State {
         let Some(k) = self.panels.iter().position(|p| p.shell.wl_surface() == surface.wl_surface()) else { return };
         let p = self.panels.remove(k);
         layers::hide(p.id);
-        #[cfg(feature = "exp")]
+        #[cfg(any(feature = "exp", pleamar_desk))]
         if let Some(slot) = p.desk {
             self.tell(NestEvent::DeskAt { slot, x: 0.0, y: 0.0, screen: p.monitor, open: false });
         }
