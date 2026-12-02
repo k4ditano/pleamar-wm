@@ -98,7 +98,6 @@ use smithay::delegate_compositor;
 use smithay::delegate_cursor_shape;
 use smithay::delegate_data_device;
 use smithay::delegate_output;
-use smithay::delegate_seat;
 use smithay::delegate_shm;
 use smithay::delegate_xdg_decoration;
 use smithay::delegate_xdg_shell;
@@ -632,6 +631,9 @@ struct ClientState {
     compositor: CompositorClientState,
     /// Who it is (its process and name), said when it goes: a program the compositor throws out says why.
     who: String,
+    /// Whether it is a pleamar (a scene, Marea, a shell): the only programs the agent's seats
+    /// are announced to (see `can_view` below).
+    sees_agents: bool,
 }
 
 impl ClientData for ClientState {
@@ -644,6 +646,16 @@ impl ClientData for ClientState {
             eprintln!("windows · {} thrown out at {secs} (unix): {e}", self.who);
         }
     }
+}
+
+/// Whether what is at the other end of a program's socket is a pleamar: its program's file is
+/// `pleamar…` (a scene, or pleamar-wm started as `pleamar`).
+fn client_is_pleamar(stream: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let ok = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred as *mut _ as *mut libc::c_void, &mut len) } == 0;
+    ok && cred.pid > 0 && std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().starts_with("pleamar"))).unwrap_or(false)
 }
 
 /// «pid 123 (name)» of what is at the other end of a program's socket.
@@ -970,7 +982,8 @@ fn run(max: usize, to_render: Sender<ToRender>, rx: Channel<ToNest>, ready: std:
         .insert_source(source, |stream, _, state: &mut State| {
             remember_client(&stream);
             let who = client_who(&stream);
-            if let Err(e) = state.dh.insert_client(stream, Arc::new(ClientState { who, ..Default::default() })) {
+            let sees_agents = client_is_pleamar(&stream);
+            if let Err(e) = state.dh.insert_client(stream, Arc::new(ClientState { who, sees_agents, ..Default::default() })) {
                 eprintln!("windows · a program could not connect: {e}");
             }
         })
@@ -5880,7 +5893,25 @@ delegate_shm!(State);
 delegate_xdg_shell!(State);
 delegate_xdg_decoration!(State);
 smithay::delegate_kde_decoration!(State);
-delegate_seat!(State);
+// smithay's `delegate_seat!`, with the seat's global written out to choose who sees it: the
+// agent's seats (`agent on`) only the pleamar programs, which tell them from yours by name. Every
+// other program sees yours alone. Zed takes the last seat announced, GTK 3 the last one for its
+// clipboard, selection and drags, Xwayland all of them: with the agent's announced after yours,
+// they listened to the agent's (no click, no key, no copy of yours) or heard yours and the agent's
+// as one. The agent's hands reach them through your seat's objects, as they reach Chromium,
+// which only ever took the first.
+impl GlobalDispatch<WlSeat, smithay::wayland::seat::SeatGlobalData<State>> for State {
+    fn bind(state: &mut Self, dh: &DisplayHandle, client: &Client, resource: New<WlSeat>, global_data: &smithay::wayland::seat::SeatGlobalData<State>, data_init: &mut DataInit<'_, Self>) {
+        <SeatState<State> as GlobalDispatch<WlSeat, smithay::wayland::seat::SeatGlobalData<State>, State>>::bind(state, dh, client, resource, global_data, data_init)
+    }
+    fn can_view(client: Client, global_data: &smithay::wayland::seat::SeatGlobalData<State>) -> bool {
+        !agent::is_agent_global(global_data) || client.get_data::<ClientState>().is_some_and(|c| c.sees_agents)
+    }
+}
+smithay::reexports::wayland_server::delegate_dispatch!(State: [WlSeat: smithay::wayland::seat::SeatUserData<State>] => SeatState<State>);
+smithay::reexports::wayland_server::delegate_dispatch!(State: [smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer: smithay::wayland::seat::PointerUserData<State>] => SeatState<State>);
+smithay::reexports::wayland_server::delegate_dispatch!(State: [smithay::reexports::wayland_server::protocol::wl_keyboard::WlKeyboard: smithay::wayland::seat::KeyboardUserData<State>] => SeatState<State>);
+smithay::reexports::wayland_server::delegate_dispatch!(State: [smithay::reexports::wayland_server::protocol::wl_touch::WlTouch: smithay::wayland::seat::TouchUserData<State>] => SeatState<State>);
 delegate_data_device!(State);
 delegate_output!(State);
 delegate_cursor_shape!(State);

@@ -398,6 +398,15 @@ mod conn_tests {
         assert!(corner.dimensions() == (4, 4) && corner.pixels().all(|c| c.0[3] == 0));
     }
 
+    /// A seat's global written out names it first: the agent's are told from yours by that.
+    #[test]
+    fn an_agents_seat_is_told_by_its_name() {
+        assert!(super::agent_name_in(r#"SeatGlobalData { arc: SeatRc { name: "cua-agent", inner: Mutex"#));
+        assert!(super::agent_name_in(r#"SeatGlobalData { arc: SeatRc { name: "cua-agent-2", inn"#));
+        assert!(!super::agent_name_in(r#"SeatGlobalData { arc: SeatRc { name: "pleamar", inner: Mutex"#));
+        assert!(!super::agent_name_in("SeatGlobalData { arc: SeatRc {"));
+    }
+
     /// One that hung up is gone; one that only stopped writing is not.
     #[test]
     fn gone_once_hung_up() {
@@ -2668,6 +2677,44 @@ fn keymap_fd(text: &str) -> Option<(std::os::fd::OwnedFd, u32)> {
 /// Taken by the agent's seats out of what the session's seat does.
 pub fn is_agent_seat(seat: &Seat<State>) -> bool {
     seat.name().starts_with("cua-agent")
+}
+
+/// Whether a seat's global is one of the agent's. smithay keeps its seat's name private there,
+/// but says it first when the global is written out (`SeatGlobalData { arc: SeatRc { name: …`):
+/// that much is read, and nothing after it —the seat's state, behind its locks—. Once per global.
+pub fn is_agent_global(global: &smithay::wayland::seat::SeatGlobalData<State>) -> bool {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::fmt::Write;
+    thread_local! {
+        static KNOWN: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
+    }
+    /// Takes the first bytes written and then says no more is wanted.
+    struct Head(String);
+    impl Write for Head {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let room = 96usize.saturating_sub(self.0.len());
+            let mut cut = s.len().min(room);
+            while !s.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.0.push_str(&s[..cut]);
+            if self.0.len() >= 96 { Err(std::fmt::Error) } else { Ok(()) }
+        }
+    }
+    let key = global as *const _ as usize;
+    KNOWN.with(|k| {
+        *k.borrow_mut().entry(key).or_insert_with(|| {
+            let mut head = Head(String::new());
+            let _ = write!(head, "{global:?}");
+            agent_name_in(&head.0)
+        })
+    })
+}
+
+/// Whether the start of a seat's global written out names an agent's seat.
+fn agent_name_in(head: &str) -> bool {
+    head.split_once("name: \"").is_some_and(|(_, rest)| rest.starts_with("cua-agent"))
 }
 
 /// A window's picture from the render (cut to its geometry, at its own

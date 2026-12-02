@@ -353,6 +353,11 @@ the open windows without closing anything.
   (A program that draws its own buttons draws only those the desktop's settings name:
   Chromium and Electron, by GTK's `gtk-decoration-layout`, which under Wayland is GNOME's
   `button-layout`, `appmenu:close` unless set; with it, a lone «×».)
+- **The agent's seats are pleamar's alone** (0.6.41): with `agent on`, a program that
+  is not pleamar is told of your seat only. Zed takes the last seat announced and GTK 3
+  the last one for its clipboard, selection and drags: they took the agent's, and got no
+  click, no key and no copy of yours; Xwayland heard both as one. The agent reaches them
+  through your seat, as it already did Chromium.
 
 Every release, with what changed: [Releases].
 
@@ -856,9 +861,11 @@ Qt (Dolphin), Firefox, Vulkan, OpenGL and GTK on X11 all do.
   programs it starts find it (`CUA_INJECT_SOCKET`). The agent has a seat of
   its own —a pointer and a US keyboard—, so it types into a window that does
   not have the keyboard and clicks one under another while your mouse and
-  your focus stay where they are; a program that hears only one seat
-  (Chromium, kitty) gets its events straight, without anybody's focus
-  moving. Its two cursors are the scene's to draw: mint and lilac, with a
+  your focus stay where they are. Its seats are announced only to pleamar's
+  own programs, which tell them from yours by name; every other program sees
+  your seat alone (0.6.41: Zed and GTK 3 took the last seat announced, the
+  agent's, and heard no click, key or copy of yours) and gets the agent's
+  events straight through yours, without anybody's focus moving. Its two cursors are the scene's to draw: mint and lilac, with a
   ring where they click; the monitor it works on breathes at its edges, with
   a light running round them and a pill that says so, and the window it
   works on gets an outline. The pill's «Stop» (or `pleamar-wm agent stop`)
