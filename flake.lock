@@ -10,11 +10,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1791976862,
-        "narHash": "sha256-0Kw9crEPVwVuSBjOHLIEroX+QWdaAD8lSWF23ZjfyqI=",
+        "lastModified": 1795333152,
+        "narHash": "sha256-Gpe1xlrz+PfdFBO+0CDQTxpKlKgLuvC9LwnOdQOxgPQ=",
         "owner": "k4ditano",
         "repo": "marea-plm",
-        "rev": "2b6a0649ec3a8d7d1122640c3f0d9b156bf56527",
+        "rev": "63f52a7ab50b079f7cb17499168e693d9866e3c5",
         "type": "github"
       },
       "original": {
@@ -46,11 +46,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1792825599,
-        "narHash": "sha256-bwuhNZnWCQ7uyFgMmrwfeMJWCYV0FFzVio3wM9YaZC4=",
+        "lastModified": 1796401698,
+        "narHash": "sha256-oKeDiPPZ/g0bOnCN2wvQaYf3AcSKabJCx/hppid1NUo=",
         "owner": "k4ditano",
         "repo": "pleamar",
-        "rev": "f2689bb76906ba3e0b8f279fd196640a0cf9b600",
+        "rev": "43c1d178bf02e62247b1170795d9abdcc89218ba",
         "type": "github"
       },
       "original": {
