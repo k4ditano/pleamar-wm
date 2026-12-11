@@ -426,6 +426,14 @@ impl XwmHandler for State {
     fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
 
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
+        // One that asks to start minimized (WM_HINTS initial_state Iconic, as Wine maps a window a game made
+        // minimized) is told it is, first: WM_STATE Iconic, then Normal as it is shown. Without that Iconic, Wine
+        // waits for it for ever, and while it waits it ignores every WM_TAKE_FOCUS («during WM_STATE change»): the
+        // game never had X11's focus, its keys went nowhere and its mouse look spun. The Normal after it, Wine takes
+        // for a restore by the window manager.
+        if matches!(window.hints().and_then(|h| h.initial_state), Some(x11rb::properties::WmHintsState::Iconic)) {
+            let _ = window.set_mapped(false);
+        }
         if window.set_mapped(true).is_ok() {
             self.manage(window);
         }
