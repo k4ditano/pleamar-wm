@@ -3581,6 +3581,9 @@ scene Session {
         prop fs.$i = 0 ~160ms
         follow fs.$i = if(win.$i.fullscreen and win.$i.open and fs.ws, 1, 0)
         group {
+            // Over every window (they stack by `z: stamp`, +50000 floating; a group with `z:` is drawn after
+            // any group without one, so without its own this came out under the tiled windows).
+            z: 1000000 + stamp.$i
             show: fs.$i > 0.01 and win.$i.screen == screen.index
             opacity: fs.$i
             box { from: 0, 0; size: W, H; color: #000 }
@@ -3637,6 +3640,8 @@ scene Session {
         let dlg.px = if(dlg.away and dlg.car.$i > 0.5, clamp(mouse.x - dlg.hx.$i - dw / 2, 0, max(W - dw, 0)), dx)
         let dlg.py = if(dlg.away and dlg.car.$i > 0.5, clamp(mouse.y - dlg.hy.$i - dh / 2, 0, max(H - dh, 0)), dy)
         group {
+            // And the dialogs over the fullscreen ones, as said above.
+            z: 2000000 + stamp.$i
             show: dlg.$i > 0.01 and not win.$i.fullscreen and dlg.home == screen.index
             opacity: dlg.$i
             pivot: dlg.px + dw / 2, dlg.py + dh / 2
