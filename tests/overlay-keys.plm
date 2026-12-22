@@ -1,0 +1,10 @@
+language 0.12
+// A program of tests/overlay_keeps_keyboard.rs: something over everything that takes all of the
+// keyboard while `open`, as a screenshot tool does. It counts the F5s it hears.
+scene OverlayKeys {
+    surface { size: full, full; anchor: top_left; level: overlay; keyboard: exclusive while open }
+    fact open = false
+    fact heard = 0
+    box { from: 0, 0; size: 200, 100; color: #3a6ea5; opacity: if(open, 90%, 0) }
+    on key F5 { heard = heard + 1 }
+}

@@ -1,0 +1,8 @@
+language 0.12
+// The other program of tests/overlay_keeps_keyboard.rs: the window under the overlay. It counts the F5s it hears.
+scene OverlayKeysWindow {
+    surface { size: 300, 200; kind: window; title: "Under"; app_id: "test.under"; keyboard: on_demand }
+    fact heard = 0
+    box { from: 0, 0; size: 300, 200; color: #20242a }
+    on key F5 { heard = heard + 1 }
+}

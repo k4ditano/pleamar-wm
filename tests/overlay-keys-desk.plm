@@ -1,0 +1,11 @@
+language 0.12
+// The desk of tests/overlay_keeps_keyboard.rs: one window, given the keyboard when the test says so
+// (as the mouse passing over it would).
+scene OverlayKeysDesk {
+    surface { size: full, full }
+    windows win max 2
+    event focus_it
+    box { from: 0, 0; size: 1920, 1080; color: #102030 }
+    window win.0 { at: 300, 300; size: 300, 200; ask: 300, 200 }
+    on focus_it { focus win(0) }
+}
