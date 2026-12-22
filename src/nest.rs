@@ -2296,12 +2296,19 @@ impl State {
                 let _ = wm.raise_window(&x);
             }
         }
-        let target = if self.host_focus { self.focus.and_then(|s| self.slots[s].as_ref()).map(|w| w.surface.clone()) } else { None };
-        let to_window = target.is_some();
+        // A program's surface that holds all of the keyboard keeps it: which window is the
+        // focused one may change under it (the mouse passes over another, one closes), and that
+        // one gets the keys once it lets go. Given to the window at once, the surface was still
+        // taken for the holder, so it was never given it again: its keys (a screenshot tool's
+        // Escape) went to the window.
+        let holder = if self.exclusive_keyboard { self.panel_keyboard.and_then(|id| self.panels.iter().find(|p| p.id == id && !p.hidden)).map(|p| p.shell.wl_surface().clone()) } else { None };
+        let held = holder.is_some();
+        let target = if !self.host_focus { None } else { holder.or_else(|| self.focus.and_then(|s| self.slots[s].as_ref()).map(|w| w.surface.clone())) };
+        let to_window = target.is_some() && !held;
         let k = self.keyboard.clone();
         k.set_focus(self, target, SERIAL_COUNTER.next_serial());
         // And X11's, the same one (or nobody).
-        self.x_focus_to(if self.host_focus { self.focus } else { None });
+        self.x_focus_to(if self.host_focus && !held { self.focus } else { None });
         // A window has the keyboard now, not the program's surface that took
         // it when it was clicked (Marea's box): neither this side nor the
         // route (`key_client`) may go on thinking it is hers. Left so, the next
@@ -2322,7 +2329,7 @@ impl State {
         if before != self.focus {
             // Where the keys go, said when it changes: «I could not type» is found here.
             let app = self.focus.and_then(|s| self.slots[s].as_ref()).map_or("nobody".to_owned(), |w| w.app.clone());
-            println!("windows · the keyboard to {app}{}", if self.host_focus { "" } else { " (a program's surface has it for now)" });
+            println!("windows · the keyboard to {app}{}", if self.host_focus && !held { "" } else { " (a program's surface has it for now)" });
             self.write_desktop();
             self.tell(NestEvent::Focused(self.focus));
             for (slot, h) in &self.toplevel_handles {
@@ -2783,7 +2790,9 @@ impl State {
                 // Let go, as with a window: heard, whoever has the keyboard, and
                 // without taking it for a surface that may be gone.
                 // (One that holds all of the keyboard keeps it: the key is its own.)
-                let held_by_another = self.exclusive_keyboard && self.panel_keyboard.is_some_and(|h| h != id);
+                // A lock screen takes it from any other: what is typed there is a password.
+                let lock = self.panels.iter().any(|p| p.id == id && matches!(p.shell, Shell::Lock(_)));
+                let held_by_another = !lock && self.exclusive_keyboard && self.panel_keyboard.is_some_and(|h| h != id);
                 if self.panel_keyboard != Some(id) && down && !held_by_another {
                     let Some(surface) = self.panels.iter().find(|p| p.id == id).map(|p| p.shell.wl_surface().clone()) else { return };
                     self.panel_keyboard = Some(id);
@@ -2797,7 +2806,8 @@ impl State {
                 k.input::<(), _>(self, (code + 8).into(), state, serial, time, |_, _, _| FilterResult::Forward);
             }
             ToLayers::KeyboardBack => {
-                if self.panel_keyboard.take().is_some() {
+                // (The one clicked gives it back, not one that holds all of it.)
+                if !self.exclusive_keyboard && self.panel_keyboard.take().is_some() {
                     self.set_focus(self.focus);
                 }
             }
@@ -3151,7 +3161,8 @@ impl State {
         // it, and each took it from the other at every frame they committed (the window under
         // them saw the keyboard enter and leave dozens of times a second, and keys were lost).
         let held_by_another = self.exclusive_keyboard && self.panel_keyboard.is_some_and(|h| h != id) && level <= self.exclusive_level;
-        if keyboard == 1 && visible && self.panel_keyboard != Some(id) && !held_by_another {
+        // (Nor from the lock screen: it is given once the session is unlocked, below.)
+        if keyboard == 1 && visible && !layers::locked() && self.panel_keyboard != Some(id) && !held_by_another {
             self.panel_keyboard = Some(id);
             self.exclusive_keyboard = true;
             self.exclusive_level = level;
@@ -5415,6 +5426,10 @@ impl SessionLockHandler for State {
             }
         }
         self.set_focus(self.focus);
+        // One that asked for all of the keyboard while (or before) it was locked gets it now.
+        for k in 0..self.panels.len() {
+            self.show_panel(k);
+        }
     }
 
     /// One per monitor, the size of it.
