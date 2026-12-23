@@ -362,6 +362,10 @@ the open windows without closing anything.
   the last one for its clipboard, selection and drags: they took the agent's, and got no
   click, no key and no copy of yours; Xwayland heard both as one. The agent reaches them
   through your seat, as it already did Chromium.
+- **A key held when the session locks is let go** (0.6.43): with Super+L, Super let go
+  before the lock screen was up stayed pressed for the programs, and every letter came
+  as Super+letter, in the lock screen and after unlocking. Now it is let go where it was
+  pressed; what is typed in the lock screen still never reaches the scene.
 
 Every release, with what changed: [Releases].
 
