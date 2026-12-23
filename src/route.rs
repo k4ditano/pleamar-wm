@@ -327,7 +327,11 @@ impl Route {
             if let Some(id) = went_to.or_else(|| self.key_owner(screens)) {
                 layers::tell(ToLayers::Key { id, code: evdev, down: false });
             }
-            if layers::locked() {
+            // Locked, what went down in the lock screen is only its own. What was already held
+            // when it locked (the Super of Super+L) went down in the scene, and is let go there:
+            // lost, it stayed held for every program, the lock screen the first, and the password
+            // was typed as Super+letters.
+            if layers::locked() && went_to.is_some() {
                 return;
             }
             let _ = self.to_render.send(ToRender::KeyReleased(name.to_owned(), evdev));
@@ -450,6 +454,44 @@ mod tests {
         route.button(&screens, 0x110, true);
         route.button(&screens, 0x110, false);
         assert_eq!(route.key_owner(&screens), Some(9), "clicked again, it has them again");
+    }
+
+    /// Super+L locks, and Super is let go a moment later: the session is locked by then, and the
+    /// lock screen may have nothing on screen yet. It was pressed in the scene (and in the window
+    /// with the keyboard), so it is let go there. Lost, Super stayed held for every program: the
+    /// password was typed as Super+letters, and the lock screen took none of it.
+    #[test]
+    fn a_key_held_when_the_session_locks_is_let_go_where_it_was_pressed() {
+        const SUPER: u32 = 125;
+        const A: u32 = 30;
+        let _one = layers::tests::DRAGGING.lock().unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut route = Route::new(tx);
+        let on = crate::screen::screen("A".into(), (1920, 1080), Box::new(Nowhere));
+        let screens = [on.clone()];
+        let let_go = |rx: &std::sync::mpsc::Receiver<ToRender>| -> Vec<u32> { rx.try_iter().filter_map(|m| if let ToRender::KeyReleased(_, code) = m { Some(code) } else { None }).collect() };
+        route.key(&screens, "Super_L", None, None, Mods::default(), SUPER, true);
+        layers::set_locked(true);
+        route.key(&screens, "Super_L", None, None, Mods::default(), SUPER, false);
+        let before_the_lock_screen = let_go(&rx);
+        // The lock screen is up: what is typed in it is its own, pressed and let go.
+        let lock_screen = || ClientLayer { level: 4, keyboard: 1, ..menu(true) };
+        on.0.lock().unwrap().clients.push(lock_screen());
+        route.key(&screens, "a", None, Some("a".into()), Mods::default(), A, true);
+        route.key(&screens, "a", None, None, Mods::default(), A, false);
+        let typed_in_it = let_go(&rx);
+        // Let go once it is up, it is let go in the scene all the same.
+        layers::set_locked(false);
+        on.0.lock().unwrap().clients.clear();
+        route.key(&screens, "Super_L", None, None, Mods::default(), SUPER, true);
+        layers::set_locked(true);
+        on.0.lock().unwrap().clients.push(lock_screen());
+        route.key(&screens, "Super_L", None, None, Mods::default(), SUPER, false);
+        let with_the_lock_screen_up = let_go(&rx);
+        layers::set_locked(false);
+        assert_eq!(before_the_lock_screen, vec![SUPER], "let go where it was pressed");
+        assert!(typed_in_it.is_empty(), "what is typed in the lock screen never reaches the scene");
+        assert_eq!(with_the_lock_screen_up, vec![SUPER], "let go where it was pressed, the lock screen up");
     }
 
     /// The scene hears of Caps Lock and Num Lock only when one changes, not on
