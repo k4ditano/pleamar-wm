@@ -34,7 +34,7 @@ use smithay::reexports::rustix::fs::OFlags;
 use smithay::utils::DeviceFd;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use xkbcommon::xkb;
 
 /// The platform that drives the monitors itself.
@@ -114,7 +114,7 @@ struct DrmOutput {
     size: (u32, u32),
     name: String,
     buffers: Vec<Buffer>,
-    failed: bool,
+    refused: Refused,
     flips: Arc<Mutex<Flips>>,
     /// Direct scanout (only with it on): its primary plane, whether the card
     /// takes atomic commits (to test a buffer before flipping to it), and the
@@ -125,9 +125,35 @@ struct DrmOutput {
 }
 
 struct Buffer {
+    drm: DrmDeviceFd,
     _bo: gbm::BufferObject<()>,
     fb: framebuffer::Handle,
     texture: wgpu::Texture,
+}
+
+/// The handle is only a number: the card keeps the framebuffer, and its memory,
+/// until told. NVIDIA's has room for about a hundred, and refuses any more.
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        let _ = self.drm.destroy_framebuffer(self.fb);
+    }
+}
+
+/// Buffers the card refused are asked for again, but not at every frame.
+#[derive(Default)]
+struct Refused(Option<Instant>);
+
+impl Refused {
+    const WAIT: Duration = Duration::from_secs(1);
+
+    fn wait(&self, now: Instant) -> bool {
+        self.0.is_some_and(|at| now.saturating_duration_since(at) < Self::WAIT)
+    }
+
+    /// Refused now. Whether it is the first time in a row, the one to say.
+    fn again(&mut self, now: Instant) -> bool {
+        self.0.replace(now).is_none()
+    }
 }
 
 impl Monitor {
@@ -146,6 +172,8 @@ impl DrmOutput {
         // without naming it, and EGL takes them the same way.
         // SAFETY: only asking which side the device runs on.
         let gl = unsafe { device.as_hal::<wgpu::hal::api::Gles>() }.is_some();
+        // Kept only if the card takes all three.
+        let mut buffers = Vec::with_capacity(3);
         for _ in 0..3 {
             let uses = gbm::BufferObjectFlags::SCANOUT | gbm::BufferObjectFlags::RENDERING;
             let made = if gl {
@@ -169,8 +197,9 @@ impl DrmOutput {
             )?;
             let flags = if bo.modifier() == gbm::Modifier::Invalid { FbCmd2Flags::empty() } else { FbCmd2Flags::MODIFIERS };
             let fb = self.drm.add_planar_framebuffer(&bo, flags).map_err(|e| format!("the monitor does not take the buffer: {e}"))?;
-            self.buffers.push(Buffer { _bo: bo, fb, texture });
+            buffers.push(Buffer { drm: self.drm.clone(), _bo: bo, fb, texture });
         }
+        self.buffers = buffers;
         if gl {
             println!("session · {}: {w}×{h} at {} Hz, three buffers of the card, laid out as its driver likes (OpenGL)", self.name, self.mode.vrefresh());
         } else {
@@ -274,15 +303,18 @@ impl Output for DrmOutput {
     }
 
     fn buffer(&mut self, device: &wgpu::Device, modifiers: &[u64]) -> Option<(usize, wgpu::Texture)> {
-        if self.failed {
-            return None;
-        }
         if self.buffers.is_empty() {
-            if let Err(e) = self.make_buffers(device, modifiers) {
-                eprintln!("session · {}: {e}", self.name);
-                self.failed = true;
+            let now = Instant::now();
+            if self.refused.wait(now) {
                 return None;
             }
+            if let Err(e) = self.make_buffers(device, modifiers) {
+                if self.refused.again(now) {
+                    eprintln!("session · {}: {e}; asked again every second", self.name);
+                }
+                return None;
+            }
+            self.refused = Refused::default();
         }
         let f = self.flips.lock().unwrap();
         (0..self.buffers.len()).find(|k| f.on_screen != Some(*k) && f.pending != Some(*k)).map(|k| (k, self.buffers[k].texture.clone()))
@@ -958,7 +990,7 @@ fn make_monitor(drm: &DrmDeviceFd, gbm: &Arc<Mutex<gbm::Device<DrmDeviceFd>>>, n
     println!("session · monitor {name}: {w}×{h} at {:.2} Hz", refresh_mhz(&mode) as f64 / 1000.0);
     let real = (w as u32, h as u32);
     let flips: Arc<Mutex<Flips>> = Default::default();
-    let output = DrmOutput { drm: drm.clone(), gbm: gbm.clone(), connector: conn, crtc, mode, size: real, name: name.clone(), buffers: Vec::new(), failed: false, flips: flips.clone(), plane: None, atomic: false, direct: Vec::new() };
+    let output = DrmOutput { drm: drm.clone(), gbm: gbm.clone(), connector: conn, crtc, mode, size: real, name: name.clone(), buffers: Vec::new(), refused: Refused::default(), flips: flips.clone(), plane: None, atomic: false, direct: Vec::new() };
     // Standing on its side: everything else sees it upright, taller than wide.
     let turn = asked(&ASKED_TURN, &name).unwrap_or_else(|| config::get().monitor(&name).map_or(0, |r| r.transform)) % 4;
     let (size, output): ((u32, u32), Box<dyn screen::Output>) = if turn == 0 {
@@ -1146,13 +1178,12 @@ impl State {
                     crate::layers::tell(crate::layers::ToLayers::Released(free));
                 }
             }
-            let mut st = m.screen.0.lock().unwrap();
-            st.quit = true;
-            drop(st);
-            m.screen.1.notify_all();
+            let output = screen::stop(&m.screen);
             if let Some(crtc) = m.crtc {
                 let _ = self.drm.set_crtc(crtc, None, (0, 0), &[], None);
             }
+            // Its buffers, once the controller no longer shows them.
+            drop(output);
         }
         for (name, conn, mode, crtcs) in now {
             if self.monitors.iter().any(|m| m.name == name) {
@@ -2496,9 +2527,10 @@ fn keep_ahead() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ask, asked, forget_kept, place_monitors, place_row, publish, Monitor, sdr_value, turned_point, vrr_at_first_frame, vrr_now_or_when_lit, Flips, Pin, ASKED_AT, ASKED_VRR};
+    use super::{ask, asked, forget_kept, place_monitors, place_row, publish, Monitor, sdr_value, turned_point, vrr_at_first_frame, vrr_now_or_when_lit, Flips, Pin, Refused, ASKED_AT, ASKED_VRR};
     use crate::cursor_theme::transition_between;
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     /// A shape change plays the theme's transition that way if it has one,
     /// else the one the other way round backwards, else none.
@@ -2632,6 +2664,23 @@ mod tests {
         assert_eq!(asked(&ASKED_AT, "TEST-PIN-B"), None);
         forget_kept(&[]);
         assert_eq!(asked(&ASKED_AT, "TEST-PIN-A"), Some(((0, 1080), true)));
+    }
+
+    /// Buffers the card refuses are asked for again a second later, however
+    /// many times it does, and said only the first (a monitor stayed black
+    /// for good after one refusal).
+    #[test]
+    fn refused_buffers_are_asked_for_again() {
+        let start = Instant::now();
+        let mut r = Refused::default();
+        assert!(!r.wait(start));
+        assert!(r.again(start));
+        for k in 1..5 {
+            let then = start + Refused::WAIT * k;
+            assert!(r.wait(then - Duration::from_millis(1)));
+            assert!(!r.wait(then));
+            assert!(!r.again(then));
+        }
     }
 
     /// No screen: nothing is drawn in these tests.
