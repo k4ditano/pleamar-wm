@@ -308,6 +308,23 @@ pub fn take_output(screen: &Screen) -> Option<Box<dyn Output>> {
     screen.0.lock().unwrap().output.take()
 }
 
+/// The one that puts it together told to stop, and waited for (a second at
+/// most; `running` says whether it did). What shows it is back in the screen then.
+fn stop_locked(screen: &Screen) -> std::sync::MutexGuard<'_, ScreenState> {
+    let (lock, cv) = &**screen;
+    let mut st = lock.lock().unwrap();
+    st.quit = true;
+    cv.notify_all();
+    cv.wait_timeout_while(st, Duration::from_secs(1), |st| st.running).unwrap().0
+}
+
+/// A monitor that is gone: nothing is put together for it any more, and what
+/// showed it is given back, for the controller to be let go of before its
+/// buffers are. None if it did not stop in time: it goes with the screen.
+pub fn stop(screen: &Screen) -> Option<Box<dyn Output>> {
+    stop_locked(screen).output.take()
+}
+
 /// The same monitor driven another way (a new mode, scale or turn): the one
 /// that puts it together stops, and what shows it is replaced, at its new
 /// size; the next frame starts another. It stays the same screen, with the
@@ -318,21 +335,13 @@ pub fn take_output(screen: &Screen) -> Option<Box<dyn Output>> {
 /// in, under the screen's lock, so no frame can start the new one first
 /// (letting go of the monitor's controller).
 pub fn replace_output(screen: &Screen, size: (u32, u32), output: Box<dyn Output>, between: impl FnOnce()) -> bool {
-    let (lock, cv) = &**screen;
-    let mut st = lock.lock().unwrap();
-    st.quit = true;
-    cv.notify_all();
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    while st.running {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            st.quit = false;
-            return false;
-        }
-        st = cv.wait_timeout(st, left).unwrap().0;
-    }
+    let mut st = stop_locked(screen);
     st.quit = false;
+    if st.running {
+        return false;
+    }
     between();
+    // Only now is the old one let go of: its buffers are freed once nothing shows them.
     st.output = Some(output);
     st.size = size;
     // No flip of the old one is on its way any more, and the new one sets its mode.
@@ -562,15 +571,19 @@ impl Frames for LayerFrames {
             st.fresh.push(self.sheet);
         }
         st.dirty = true;
-        // The first frame starts the one that puts the monitor together.
-        if let Some(output) = st.output.take() {
+        // The first frame starts the one that puts the monitor together (a late
+        // one, for a monitor that is gone, does not).
+        if !st.quit && let Some(mut output) = st.output.take() {
             let (screen, device, queue, to_render) = (self.screen.clone(), device.clone(), queue.clone(), self.to_render.clone());
             let name = st.name.clone();
             st.running = true;
             let _ = std::thread::Builder::new().name(format!("screen {name}")).spawn(move || {
                 let this = screen.clone();
-                compose_loop(screen, output, device, queue, to_render);
-                this.0.lock().unwrap().running = false;
+                compose_loop(screen, &mut *output, device, queue, to_render);
+                let mut st = this.0.lock().unwrap();
+                st.output = Some(output);
+                st.running = false;
+                drop(st);
                 this.1.notify_all();
             });
         }
@@ -905,7 +918,7 @@ struct Bound {
 
 /// Puts the monitor together whenever something new has been painted and
 /// the last flip has landed: at most once per refresh.
-fn compose_loop(screen: Screen, mut output: Box<dyn Output>, device: wgpu::Device, queue: wgpu::Queue, to_render: Sender<ToRender>) {
+fn compose_loop(screen: Screen, output: &mut dyn Output, device: wgpu::Device, queue: wgpu::Queue, to_render: Sender<ToRender>) {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("screen"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("screen"),
@@ -2183,6 +2196,67 @@ mod direct_tests {
         fn show(&mut self, _: usize, _: pleamar::Sent, _: &wgpu::Device, _: &wgpu::Queue, _: bool) -> bool {
             false
         }
+    }
+
+    /// Says when it is let go of, as `DrmOutput` frees its buffers then.
+    struct Kept(std::sync::Arc<Mutex<Vec<&'static str>>>);
+    impl Output for Kept {
+        fn buffer(&mut self, _: &wgpu::Device, _: &[u64]) -> Option<(usize, wgpu::Texture)> {
+            None
+        }
+        fn show(&mut self, _: usize, _: pleamar::Sent, _: &wgpu::Device, _: &wgpu::Queue, _: bool) -> bool {
+            false
+        }
+    }
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("buffers freed");
+        }
+    }
+
+    /// A screen being put together, by one that takes a moment to stop.
+    fn running(said: &std::sync::Arc<Mutex<Vec<&'static str>>>) -> Screen {
+        let sc = screen("A".into(), (1920, 1080), Box::new(Kept(said.clone())));
+        let output = {
+            let mut st = sc.0.lock().unwrap();
+            st.running = true;
+            st.output.take()
+        };
+        let (this, said) = (sc.clone(), said.clone());
+        std::thread::spawn(move || {
+            let st = this.0.lock().unwrap();
+            drop(this.1.wait_while(st, |st| !st.quit).unwrap());
+            std::thread::sleep(Duration::from_millis(30));
+            said.lock().unwrap().push("stopped");
+            let mut st = this.0.lock().unwrap();
+            st.output = output;
+            st.running = false;
+            drop(st);
+            this.1.notify_all();
+        });
+        sc
+    }
+
+    /// A monitor unplugged: its buffers are freed (each re-plug left three on
+    /// the card, until it took no more), and only once its controller is off.
+    #[test]
+    fn a_monitor_that_goes_frees_its_buffers_after_its_controller() {
+        let said = Default::default();
+        let sc = running(&said);
+        let output = stop(&sc);
+        said.lock().unwrap().push("controller off");
+        drop(output);
+        assert_eq!(*said.lock().unwrap(), ["stopped", "controller off", "buffers freed"]);
+    }
+
+    /// The same when it is driven another way (a new mode, scale or turn).
+    #[test]
+    fn a_monitor_put_up_again_frees_its_old_buffers_after_its_controller() {
+        let said: std::sync::Arc<Mutex<Vec<&'static str>>> = Default::default();
+        let sc = running(&said);
+        assert!(replace_output(&sc, (1280, 720), Box::new(Nowhere), || said.lock().unwrap().push("controller off")));
+        assert_eq!(*said.lock().unwrap(), ["stopped", "controller off", "buffers freed"]);
+        assert!(!sc.0.lock().unwrap().quit);
     }
 
     /// A monitor of 1920×1080 with the scene's main surface over all of it, and a
