@@ -3578,12 +3578,17 @@ scene Session {
     repeat i in 0..16 {
         let fs.ws = win.$i.pool == inpool[max(win.$i.screen, 0)]
         let fs.here = win.$i.fullscreen and win.$i.open and win.$i.screen == screen.index and fs.ws
+        let fs.k = stamp.$i / max(stamp.top, 1)
         prop fs.$i = 0 ~160ms
         follow fs.$i = if(win.$i.fullscreen and win.$i.open and fs.ws, 1, 0)
         group {
             // Over every window (they stack by `z: stamp`, +50000 floating; a group with `z:` is drawn after
-            // any group without one, so without its own this came out under the tiled windows).
-            z: 1000000 + stamp.$i
+            // any group without one, so without its own this came out under the tiled windows), and under what is
+            // shown over the windows, from 90000 on: the glance's strip (Super+Tab), the shore, what asks which
+            // screen to share. The last one focused on top, inside its own band however high it counts. On the
+            // phone, over its windows (100500) and under its bars (100600). In the glance and in the phone's
+            // cards it gives way, so that the other windows can be chosen.
+            z: if(screen.index == phone, if(ph.home, 0, 100510 + 30 * fs.k), if(overview, 0, 80000 + 4000 * fs.k))
             show: fs.$i > 0.01 and win.$i.screen == screen.index
             opacity: fs.$i
             box { from: 0, 0; size: W, H; color: #000 }
@@ -3619,6 +3624,7 @@ scene Session {
         let dh = max(dlg.ih, 40) + dlg.bar
         let dx = clamp((W - dw) / 2 + dlg.ox.$i, 0, max(W - dw, 0))
         let dy = clamp((H - dh) / 2 + dlg.oy.$i, 0, max(H - dh, 0))
+        let dlg.k = stamp.$i / max(stamp.top, 1)
         prop dlg.$i = 0 ~220ms
         let dlg.ws = win.$i.pool == inpool[max(win.$i.screen, 0)]
         // The mouse going into it gives it the keyboard, as it does a window.
@@ -3641,7 +3647,7 @@ scene Session {
         let dlg.py = if(dlg.away and dlg.car.$i > 0.5, clamp(mouse.y - dlg.hy.$i - dh / 2, 0, max(H - dh, 0)), dy)
         group {
             // And the dialogs over the fullscreen ones, as said above.
-            z: 2000000 + stamp.$i
+            z: if(screen.index == phone, if(ph.home, 0, 100550 + 30 * dlg.k), 85000 + 4000 * dlg.k)
             show: dlg.$i > 0.01 and not win.$i.fullscreen and dlg.home == screen.index
             opacity: dlg.$i
             pivot: dlg.px + dw / 2, dlg.py + dh / 2
