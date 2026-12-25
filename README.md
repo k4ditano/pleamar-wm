@@ -366,6 +366,12 @@ the open windows without closing anything.
   before the lock screen was up stayed pressed for the programs, and every letter came
   as Super+letter, in the lock screen and after unlocking. Now it is let go where it was
   pressed; what is typed in the lock screen still never reaches the scene.
+- **What goes fullscreen is seen, and has the keyboard** (0.6.44): in the example session a
+  fullscreen game or video was drawn behind the tiled windows; now it is over them, a dialog
+  it asks for is over it, and the glance (Super+Tab) over both. A Proton game that starts
+  minimized gets the keyboard. An overlay that holds the whole keyboard keeps it when the
+  pointer crosses to another window. And a monitor that comes back many times no longer
+  fills the card until both stay black.
 
 Every release, with what changed: [Releases].
 

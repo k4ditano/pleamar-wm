@@ -2977,7 +2977,7 @@ dependencies = [
 
 [[package]]
 name = "pleamar-wm"
-version = "0.6.43"
+version = "0.6.44"
 dependencies = [
  "async-channel",
  "async-executor",
